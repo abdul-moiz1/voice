@@ -1,0 +1,155 @@
+Build a complete, production-ready REALTIME VOICE AI AGENT using Google Vertex AI Gemini.
+
+GOAL:
+A web-based voice assistant that:
+- Listens from the browser microphone
+- Responds with AI-generated voice
+- Maintains conversation state per session
+- Uses Google Vertex AI Gemini (enterprise, NOT consumer Gemini API)
+- Has a clean, elegant, professional UI
+
+====================
+TECH STACK
+====================
+Backend:
+- Node.js (ESM)
+- Express
+- WebSocket (ws)
+- Google Vertex AI (Gemini via aiplatform API)
+- Service Account authentication (GOOGLE_APPLICATION_CREDENTIALS)
+
+Frontend:
+- HTML, CSS, Vanilla JavaScript
+- Web Audio API for microphone & audio playback
+- Modern, minimal, professional UI (dark/light neutral theme)
+
+====================
+AUTHENTICATION (IMPORTANT)
+====================
+- Authenticate ONLY using Google Cloud Service Account
+- Read credentials from GOOGLE_APPLICATION_CREDENTIALS
+- Use Vertex AI endpoint:
+  https://us-central1-aiplatform.googleapis.com
+- Use environment variables:
+  PROJECT_ID
+  LOCATION=us-central1
+  MODEL=gemini-1.5-pro
+
+DO NOT:
+- Use Gemini consumer API
+- Use API keys
+- Use Make.com
+
+====================
+BACKEND REQUIREMENTS
+====================
+1. Express server running on port 3000
+2. WebSocket endpoint `/voice`
+3. Each WebSocket connection represents ONE session
+4. Maintain session state using an in-memory Map
+5. Support:
+   - Text messages
+   - Audio streaming (base64 PCM chunks)
+6. Send user input + session context to Vertex AI Gemini
+7. Receive AI response
+8. Stream AI audio response back to the client
+9. Handle reconnects safely
+10. Clean, well-commented, readable code
+
+Files to generate:
+- index.js (main server)
+- vertexClient.js (Vertex AI logic)
+- sessionStore.js (conversation state)
+- public/
+  - index.html
+  - style.css
+  - app.js
+- package.json
+- README.md
+
+====================
+VERTEX AI INTEGRATION
+====================
+- Use @google-cloud/aiplatform SDK
+- Use Gemini models from Vertex AI Model Garden
+- Append conversation history on every request
+- Ensure stateful conversation
+- Gracefully handle API errors
+- Log request/response safely (no secrets)
+
+====================
+FRONTEND UI REQUIREMENTS
+====================
+Design a professional AI assistant interface:
+
+UI Style:
+- Minimal
+- Clean
+- Modern
+- Professional (similar to enterprise SaaS tools)
+
+Layout:
+- Centered chat/voice card
+- Microphone button (start / stop)
+- Status indicator (Listening / Thinking / Speaking)
+- Message transcript (optional but included)
+- Smooth animations
+- Responsive design (desktop + mobile)
+
+Voice UX:
+- Click button to start mic
+- Automatically stream audio to backend
+- Play AI voice response automatically
+- Disable mic while AI is speaking
+
+Colors:
+- Neutral palette (dark gray, white, soft accent)
+- No flashy colors
+- No emojis in UI
+
+====================
+AUDIO HANDLING
+====================
+Frontend:
+- Capture mic audio using Web Audio API
+- Convert to PCM
+- Send audio chunks via WebSocket
+- Play received audio chunks in real time
+
+Backend:
+- Receive audio chunks
+- Forward to Gemini
+- Return audio output chunks
+- Maintain low latency
+
+====================
+README REQUIREMENTS
+====================
+Include:
+1. Google Cloud setup steps
+2. How to enable Vertex AI
+3. How to create Service Account
+4. How to add credentials to Replit
+5. How to run the project
+6. Common errors and fixes
+
+====================
+QUALITY RULES
+====================
+- Everything must work end-to-end
+- No pseudo-code
+- No placeholders
+- No missing steps
+- Clear comments
+- Production-quality structure
+- Easy to extend later (Firestore memory, tools, etc.)
+
+====================
+FINAL RESULT
+====================
+When finished, the app should allow a user to:
+1. Open the webpage
+2. Click the microphone
+3. Speak
+4. Hear a real-time AI voice response
+5. Continue conversation with memory
