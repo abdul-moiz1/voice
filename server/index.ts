@@ -2,6 +2,14 @@ import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
 import { createServer } from "http";
+import fs from "fs";
+import path from "path";
+
+if (process.env.GOOGLE_SERVICE_ACCOUNT_KEY) {
+  const credentialsPath = path.join("/tmp", "gcp-credentials.json");
+  fs.writeFileSync(credentialsPath, process.env.GOOGLE_SERVICE_ACCOUNT_KEY);
+  process.env.GOOGLE_APPLICATION_CREDENTIALS = credentialsPath;
+}
 
 const app = express();
 const httpServer = createServer(app);
