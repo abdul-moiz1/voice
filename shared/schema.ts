@@ -50,8 +50,9 @@ export interface TextMessage extends WebSocketMessage {
 export interface AudioMessage extends WebSocketMessage {
   type: "audio";
   payload: {
-    audio: string; // base64 encoded PCM audio
-    sampleRate: number;
+    audio: string; // base64 encoded audio
+    mimeType?: string; // audio MIME type (e.g., "audio/webm;codecs=opus")
+    sampleRate?: number; // audio sample rate in Hz
   };
 }
 

@@ -25,9 +25,10 @@ export function useVoiceAssistant(): UseVoiceAssistantReturn {
   const wsRef = useRef<WebSocket | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
-  const processorRef = useRef<ScriptProcessorNode | null>(null);
-  const audioQueueRef = useRef<ArrayBuffer[]>([]);
-  const isPlayingRef = useRef(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const animationFrameRef = useRef<number | null>(null);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const reconnectAttempts = useRef(0);
   const maxReconnectAttempts = 5;
@@ -99,7 +100,7 @@ export function useVoiceAssistant(): UseVoiceAssistantReturn {
       }
       case "audio": {
         const audioData = data as AudioMessage;
-        playAudioChunk(audioData.payload.audio, audioData.payload.sampleRate);
+        playAudioMP3(audioData.payload.audio);
         break;
       }
       case "error": {
@@ -111,51 +112,60 @@ export function useVoiceAssistant(): UseVoiceAssistantReturn {
     }
   }, []);
 
-  const playAudioChunk = useCallback(async (base64Audio: string, sampleRate: number) => {
-    try {
-      const binaryString = atob(base64Audio);
-      const bytes = new Uint8Array(binaryString.length);
-      for (let i = 0; i < binaryString.length; i++) {
-        bytes[i] = binaryString.charCodeAt(i);
-      }
-      audioQueueRef.current.push(bytes.buffer);
-      
-      if (!isPlayingRef.current) {
-        playNextAudio(sampleRate);
-      }
-    } catch (err) {
-      console.error("Failed to decode audio:", err);
-    }
-  }, []);
+  const audioQueueRef = useRef<string[]>([]);
+  const isPlayingRef = useRef(false);
+  const currentAudioRef = useRef<HTMLAudioElement | null>(null);
 
-  const playNextAudio = useCallback(async (sampleRate: number) => {
+  const playNextFromQueue = useCallback(() => {
     if (audioQueueRef.current.length === 0) {
       isPlayingRef.current = false;
       return;
     }
 
     isPlayingRef.current = true;
-    const audioBuffer = audioQueueRef.current.shift()!;
+    const base64Audio = audioQueueRef.current.shift()!;
     
     try {
-      if (!audioContextRef.current || audioContextRef.current.state === "closed") {
-        audioContextRef.current = new AudioContext({ sampleRate });
+      const binaryString = atob(base64Audio);
+      const bytes = new Uint8Array(binaryString.length);
+      for (let i = 0; i < binaryString.length; i++) {
+        bytes[i] = binaryString.charCodeAt(i);
       }
-
-      const audioData = new Float32Array(audioBuffer);
-      const buffer = audioContextRef.current.createBuffer(1, audioData.length, sampleRate);
-      buffer.copyToChannel(audioData, 0);
-
-      const source = audioContextRef.current.createBufferSource();
-      source.buffer = buffer;
-      source.connect(audioContextRef.current.destination);
-      source.onended = () => playNextAudio(sampleRate);
-      source.start();
+      
+      const blob = new Blob([bytes], { type: "audio/mpeg" });
+      const audioUrl = URL.createObjectURL(blob);
+      const audio = new Audio(audioUrl);
+      currentAudioRef.current = audio;
+      
+      audio.onended = () => {
+        URL.revokeObjectURL(audioUrl);
+        currentAudioRef.current = null;
+        playNextFromQueue();
+      };
+      
+      audio.onerror = (err) => {
+        console.error("Audio playback error:", err);
+        URL.revokeObjectURL(audioUrl);
+        currentAudioRef.current = null;
+        playNextFromQueue();
+      };
+      
+      audio.play().catch((err) => {
+        console.error("Failed to start audio:", err);
+        playNextFromQueue();
+      });
     } catch (err) {
-      console.error("Failed to play audio:", err);
-      isPlayingRef.current = false;
+      console.error("Failed to decode audio:", err);
+      playNextFromQueue();
     }
   }, []);
+
+  const playAudioMP3 = useCallback((base64Audio: string) => {
+    audioQueueRef.current.push(base64Audio);
+    if (!isPlayingRef.current) {
+      playNextFromQueue();
+    }
+  }, [playNextFromQueue]);
 
   const startRecording = useCallback(async () => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
@@ -169,55 +179,78 @@ export function useVoiceAssistant(): UseVoiceAssistantReturn {
           echoCancellation: true,
           noiseSuppression: true,
           autoGainControl: true,
-          sampleRate: 16000,
         },
       });
 
       mediaStreamRef.current = stream;
-      audioContextRef.current = new AudioContext({ sampleRate: 16000 });
+      audioChunksRef.current = [];
       
+      audioContextRef.current = new AudioContext();
       const source = audioContextRef.current.createMediaStreamSource(stream);
-      const processor = audioContextRef.current.createScriptProcessor(4096, 1, 1);
-      
       const analyser = audioContextRef.current.createAnalyser();
       analyser.fftSize = 256;
       source.connect(analyser);
+      analyserRef.current = analyser;
       
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
       
       const updateLevel = () => {
-        if (!isRecording) return;
-        analyser.getByteFrequencyData(dataArray);
+        if (!analyserRef.current) return;
+        analyserRef.current.getByteFrequencyData(dataArray);
         const average = dataArray.reduce((a, b) => a + b, 0) / dataArray.length;
         setAudioLevel(average / 255);
-        requestAnimationFrame(updateLevel);
+        animationFrameRef.current = requestAnimationFrame(updateLevel);
       };
 
-      processor.onaudioprocess = (e) => {
-        if (wsRef.current?.readyState === WebSocket.OPEN) {
-          const inputData = e.inputBuffer.getChannelData(0);
-          const int16Array = new Int16Array(inputData.length);
-          for (let i = 0; i < inputData.length; i++) {
-            int16Array[i] = Math.max(-32768, Math.min(32767, inputData[i] * 32768));
-          }
-          
-          const uint8Array = new Uint8Array(int16Array.buffer);
-          const base64Audio = btoa(String.fromCharCode.apply(null, Array.from(uint8Array)));
-          wsRef.current.send(JSON.stringify({
-            type: "audio",
-            payload: { audio: base64Audio, sampleRate: 16000 },
-          }));
+      let mimeType = "audio/webm;codecs=opus";
+      if (MediaRecorder.isTypeSupported("audio/ogg;codecs=opus")) {
+        mimeType = "audio/ogg;codecs=opus";
+      }
+      const mediaRecorder = new MediaRecorder(stream, { mimeType });
+      
+      mediaRecorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
         }
       };
+      
+      mediaRecorder.onstop = async () => {
+        if (wsRef.current?.readyState === WebSocket.OPEN) {
+          if (audioChunksRef.current.length > 0) {
+            const audioBlob = new Blob(audioChunksRef.current, { type: mimeType });
+            const arrayBuffer = await audioBlob.arrayBuffer();
+            const uint8Array = new Uint8Array(arrayBuffer);
+            
+            let binaryString = "";
+            const chunkSize = 8192;
+            for (let i = 0; i < uint8Array.length; i += chunkSize) {
+              const chunk = uint8Array.subarray(i, Math.min(i + chunkSize, uint8Array.length));
+              binaryString += String.fromCharCode.apply(null, Array.from(chunk));
+            }
+            const base64Audio = btoa(binaryString);
+            const sampleRate = audioContextRef.current?.sampleRate || 48000;
+            
+            wsRef.current.send(JSON.stringify({
+              type: "audio",
+              payload: { 
+                audio: base64Audio,
+                mimeType: mimeType,
+                sampleRate: sampleRate,
+              },
+            }));
+          }
+          wsRef.current.send(JSON.stringify({ type: "stop" }));
+        }
+        audioChunksRef.current = [];
+      };
 
-      source.connect(processor);
-      processor.connect(audioContextRef.current.destination);
-      processorRef.current = processor;
+      mediaRecorderRef.current = mediaRecorder;
+      mediaRecorder.start();
 
       setIsRecording(true);
       setState("listening");
       setError(null);
-      requestAnimationFrame(updateLevel);
+      animationFrameRef.current = requestAnimationFrame(updateLevel);
 
       wsRef.current.send(JSON.stringify({ type: "start" }));
     } catch (err) {
@@ -227,25 +260,27 @@ export function useVoiceAssistant(): UseVoiceAssistantReturn {
         setError("Failed to start recording");
       }
     }
-  }, [isRecording]);
+  }, []);
 
   const stopRecording = useCallback(() => {
-    if (processorRef.current) {
-      processorRef.current.disconnect();
-      processorRef.current = null;
+    if (animationFrameRef.current) {
+      cancelAnimationFrame(animationFrameRef.current);
+      animationFrameRef.current = null;
+    }
+    
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+      mediaRecorderRef.current.stop();
+      mediaRecorderRef.current = null;
     }
 
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getTracks().forEach((track) => track.stop());
       mediaStreamRef.current = null;
     }
-
+    
+    analyserRef.current = null;
     setIsRecording(false);
     setAudioLevel(0);
-    
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: "stop" }));
-    }
   }, []);
 
   const sendTextMessage = useCallback((text: string) => {

@@ -2,13 +2,23 @@ import { WebSocket, WebSocketServer } from "ws";
 import type { Server } from "http";
 import { sessionStore } from "./session-store";
 import { vertexClient } from "./vertex-client";
+import { speechService } from "./speech-service";
 import type { VoiceState, WebSocketMessage, StatusMessage, TranscriptMessage, ErrorMessage } from "@shared/schema";
+
+interface AudioMessage {
+  type: "audio";
+  payload: {
+    audio: string;
+  };
+}
 
 interface ClientSession {
   ws: WebSocket;
   sessionId: string;
   audioBuffer: Buffer[];
   isProcessing: boolean;
+  audioMimeType?: string;
+  audioSampleRate?: number;
 }
 
 const clients = new Map<WebSocket, ClientSession>();
@@ -43,6 +53,16 @@ function sendError(ws: WebSocket, error: string, code?: string): void {
   sendMessage(ws, errorMessage);
 }
 
+function sendAudio(ws: WebSocket, audioData: Buffer): void {
+  const audioMessage: AudioMessage = {
+    type: "audio",
+    payload: {
+      audio: audioData.toString("base64"),
+    },
+  };
+  sendMessage(ws, audioMessage);
+}
+
 async function processTextMessage(client: ClientSession, text: string): Promise<void> {
   if (client.isProcessing) return;
   client.isProcessing = true;
@@ -65,8 +85,10 @@ async function processTextMessage(client: ClientSession, text: string): Promise<
     sendStatus(ws, "speaking");
     sendTranscript(ws, "assistant", response.text);
 
-    const speakDuration = Math.min(response.text.length * 50, 5000);
-    await new Promise((resolve) => setTimeout(resolve, speakDuration));
+    const audioBuffer = await speechService.synthesizeSpeech(response.text);
+    if (audioBuffer) {
+      sendAudio(ws, audioBuffer);
+    }
     
     sendStatus(ws, "ready");
   } catch (error) {
@@ -89,23 +111,30 @@ async function processAudioBuffer(client: ClientSession): Promise<void> {
   try {
     sendStatus(ws, "thinking");
 
-    const userMessage = "I just spoke to you via microphone. Please note that voice transcription requires Google Speech-to-Text API integration. For now, please respond to acknowledge this message.";
+    const combinedAudio = Buffer.concat(client.audioBuffer);
+    const transcription = await speechService.transcribeAudio(
+      combinedAudio, 
+      client.audioMimeType, 
+      client.audioSampleRate
+    );
     
-    sendTranscript(ws, "user", "[Voice message received - transcription pending API integration]");
-    sessionStore.addMessage(sessionId, { role: "user", content: userMessage });
+    sendTranscript(ws, "user", transcription);
+    sessionStore.addMessage(sessionId, { role: "user", content: transcription });
 
     const history = sessionStore.getConversationHistory(sessionId);
     const historyWithoutCurrent = history.slice(0, -1);
     
-    const response = await vertexClient.generateResponse(userMessage, historyWithoutCurrent);
+    const response = await vertexClient.generateResponse(transcription, historyWithoutCurrent);
 
     sessionStore.addMessage(sessionId, { role: "assistant", content: response.text });
     
     sendStatus(ws, "speaking");
     sendTranscript(ws, "assistant", response.text);
 
-    const speakDuration = Math.min(response.text.length * 50, 5000);
-    await new Promise((resolve) => setTimeout(resolve, speakDuration));
+    const audioBuffer = await speechService.synthesizeSpeech(response.text);
+    if (audioBuffer) {
+      sendAudio(ws, audioBuffer);
+    }
     
     sendStatus(ws, "ready");
   } catch (error) {
@@ -117,6 +146,8 @@ async function processAudioBuffer(client: ClientSession): Promise<void> {
   } finally {
     client.isProcessing = false;
     client.audioBuffer = [];
+    client.audioMimeType = undefined;
+    client.audioSampleRate = undefined;
   }
 }
 
@@ -136,6 +167,12 @@ function handleMessage(ws: WebSocket, client: ClientSession, data: string): void
           try {
             const audioData = Buffer.from(message.payload.audio, "base64");
             client.audioBuffer.push(audioData);
+            if (typeof message.payload.mimeType === "string") {
+              client.audioMimeType = message.payload.mimeType;
+            }
+            if (typeof message.payload.sampleRate === "number" && !isNaN(message.payload.sampleRate)) {
+              client.audioSampleRate = Math.round(message.payload.sampleRate);
+            }
           } catch (err) {
             console.error("Failed to decode audio data:", err);
           }
