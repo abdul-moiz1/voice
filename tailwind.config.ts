@@ -96,10 +96,37 @@ export default {
           from: { height: "var(--radix-accordion-content-height)" },
           to: { height: "0" },
         },
+        "pulse-ring": {
+          "0%": { transform: "scale(1)", opacity: "0.8" },
+          "50%": { transform: "scale(1.15)", opacity: "0.4" },
+          "100%": { transform: "scale(1)", opacity: "0.8" },
+        },
+        "pulse-ring-outer": {
+          "0%": { transform: "scale(1)", opacity: "0.5" },
+          "50%": { transform: "scale(1.25)", opacity: "0.2" },
+          "100%": { transform: "scale(1)", opacity: "0.5" },
+        },
+        "status-dot": {
+          "0%, 100%": { opacity: "1" },
+          "50%": { opacity: "0.4" },
+        },
+        "slide-up-fade": {
+          "0%": { opacity: "0", transform: "translateY(8px)" },
+          "100%": { opacity: "1", transform: "translateY(0)" },
+        },
+        "waveform": {
+          "0%, 100%": { height: "20%" },
+          "50%": { height: "100%" },
+        },
       },
       animation: {
         "accordion-down": "accordion-down 0.2s ease-out",
         "accordion-up": "accordion-up 0.2s ease-out",
+        "pulse-ring": "pulse-ring 2s ease-in-out infinite",
+        "pulse-ring-outer": "pulse-ring-outer 2s ease-in-out infinite 0.3s",
+        "status-dot": "status-dot 1.5s ease-in-out infinite",
+        "slide-up-fade": "slide-up-fade 0.3s ease-out",
+        "waveform": "waveform 1s ease-in-out infinite",
       },
     },
   },
